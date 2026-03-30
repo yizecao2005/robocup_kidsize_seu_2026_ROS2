@@ -1,0 +1,9 @@
+uint8 HEAD_STATE_LOOKAT=0
+uint8 HEAD_STATE_SEARCH_BALL=1
+uint8 HEAD_STATE_SEARCH_POST=2
+uint8 HEAD_STATE_TRACK_BALL=3
+
+float32 yaw
+float32 pitch
+uint8 state
+
