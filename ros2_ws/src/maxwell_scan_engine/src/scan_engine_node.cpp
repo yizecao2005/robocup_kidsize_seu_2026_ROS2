@@ -48,34 +48,32 @@ ScanEngineNode::ScanEngineNode()
   yaw_ = head_init_deg_[0];
   pitch_ = head_init_deg_[1];
 
-  // 原 head_pitch_table 取值参考：60 30 0
-  // SEARCH_BALL 扫描表（手动简化为 5 点）
-  // pitch 45: yaw: 20, -20
-  // pitch 0: yaw: -40, 0, 40
-  // pitch 60: yaw: 50, 0, -50
-  // pitch 30: yaw: -70, -23.33, 23.33, 70
-  // pitch 0: yaw: 90, 45, 0, -45, -90 
-  // 说明：scan_engine_node 会按 ball_search_table_ 下发 yaw/pitch。
-  ball_search_table_.push_back({45.0f, 20.0f});
-  ball_search_table_.push_back({45.0f, -20.0f});
-  ball_search_table_.push_back({0.0f, -40.0f});
-  ball_search_table_.push_back({0.0f, 0.0f});
-  ball_search_table_.push_back({0.0f, 40.0f});
-
-  // SEARCH_POST 扫描表（与 SEARCH_BALL 一样：离散表驱动遍历）
-  // 说明：原实现使用 pitch=60/30 并按 step=0.8deg 逐步扫过 yaw；这里改为固定 5 点离散遍历。
-  // 点序（对应原阶段的粗采样）：pitch60（+90 -> 0 -> -90），然后 pitch30（-90 -> +90）
-  post_search_table_.push_back({45.0f, 20.0f});
-  post_search_table_.push_back({45.0f, -20.0f});
-  post_search_table_.push_back({0.0f, -40.0f});
-  post_search_table_.push_back({0.0f, 0.0f});
-  post_search_table_.push_back({0.0f, 40.0f});
+  std::vector<float> head_pitch_table = {
+    pitch_range_[1],
+    (pitch_range_[0] + pitch_range_[1]) / 2.0f,
+    pitch_range_[0]
+  };
+  constexpr float bottom_yaw = 50.0f;
+  std::vector<float> head_yaw_range = {
+    bottom_yaw,
+    (yaw_range_[1] + bottom_yaw) / 2.0f,
+    yaw_range_[1]
+  };
+  std::vector<int> div_counts = {3, 4, 5};
+  float flag = 1.0f;
+  for (int i = 0; i < 3; ++i) {
+    const float yaw_div = 2.0f * head_yaw_range[i] / static_cast<float>(div_counts[i] - 1);
+    for (int j = 0; j < div_counts[i]; ++j) {
+      ball_search_table_.push_back({head_pitch_table[i], flag * (head_yaw_range[i] - j * yaw_div)});
+    }
+    flag *= -1.0f;
+  }
 
   scan_sub_ = create_subscription<maxwell_msgs::msg::ScanCmd>(
     "/scan/cmd", rclcpp::QoS(10), std::bind(&ScanEngineNode::on_scan_cmd, this, _1));
   joint_cmd_pub_ = create_publisher<sensor_msgs::msg::JointState>("/scan/joint_commands", rclcpp::QoS(10));
 
-  timer_ = create_wall_timer(std::chrono::milliseconds(100), std::bind(&ScanEngineNode::run, this));
+  timer_ = create_wall_timer(std::chrono::milliseconds(50), std::bind(&ScanEngineNode::run, this));
 
   RCLCPP_INFO(
     get_logger(),
@@ -130,69 +128,48 @@ void ScanEngineNode::run()
   RCLCPP_INFO_THROTTLE(
     get_logger(), *get_clock(), 1000, "state: %d", head_state_.load());
 
-  const Head_State current_state = static_cast<Head_State>(head_state_.load());
-  if (current_state != last_head_state_) {
-    // 进入/退出扫描模式时，重置“每点停留计数器”
-    if (current_state == HEAD_STATE_SEARCH_BALL) {
-      ball_search_index_ = 0;
-      ball_search_tick_counter_ = 0;
-      // 也重置 yaw/pitch 到表首点，避免上次停止在中间位置
-      if (!ball_search_table_.empty()) {
-        pitch_ = ball_search_table_[0][0];
-        yaw_ = ball_search_table_[0][1];
-      }
-    } else if (current_state == HEAD_STATE_SEARCH_POST) {
-      post_search_index_ = 0;
-      post_search_tick_counter_ = 0;
-      // 也重置 yaw/pitch 到表首点，避免上次停止在中间位置
-      if (!post_search_table_.empty()) {
-        pitch_ = post_search_table_[0][0];
-        yaw_ = post_search_table_[0][1];
-      }
-    } else {
-      ball_search_tick_counter_ = 0;
-      post_search_tick_counter_ = 0;
+  if (head_state_ == HEAD_STATE_SEARCH_BALL) {
+    if (ball_search_table_.empty()) {
+      return;
     }
-    last_head_state_ = current_state;
-  }
-
-  if (current_state == HEAD_STATE_SEARCH_BALL) {
 
     const auto & deg = ball_search_table_[ball_search_index_];
     {
       std::lock_guard<std::mutex> lock(param_mtx_);
       pitch_ = deg[0];
       yaw_ = deg[1];
-    } 
+    }
 
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000, "SEARCH_BALL: yaw=%.2f pitch=%.2f", yaw_, pitch_);
 
-    // 每点停留 1s：timer=100ms => 10 次 run() 才切换到下一个点
-    ++ball_search_tick_counter_;
-    constexpr std::size_t kBallSearchTicksPerPoint = 10;
-    if (ball_search_tick_counter_ >= kBallSearchTicksPerPoint) {
-      ball_search_tick_counter_ = 0;
-      ball_search_index_ = (ball_search_index_ + 1) % ball_search_table_.size();
-    }
-  } else if (current_state == HEAD_STATE_SEARCH_POST) {
+    ball_search_index_ = (ball_search_index_ + 1) % ball_search_table_.size();
+  } else if (head_state_ == HEAD_STATE_SEARCH_POST) {
+    const int i = post_stage_;
+    const float pitch = kPostSearchTable[i * 2][0];
+    const float end_yaw = kPostSearchTable[i * 2 + 1][1];
+    const float step = std::pow(-1.0f, static_cast<float>(i + 1)) * search_post_div_;
 
-    const auto & deg = post_search_table_[post_search_index_];
     {
       std::lock_guard<std::mutex> lock(param_mtx_);
-      pitch_ = deg[0];
-      yaw_ = deg[1];
+      pitch_ = pitch;
+      yaw_ = post_yaw_;
     }
 
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000, "SEARCH_POST: yaw=%.2f pitch=%.2f", yaw_, pitch_);
 
-    // 每点停留 1s：timer=100ms => 10 次 run() 才切换到下一个点
-    ++post_search_tick_counter_;
-    constexpr std::size_t kPostSearchTicksPerPoint = 10;
-    if (post_search_tick_counter_ >= kPostSearchTicksPerPoint) {
-      post_search_tick_counter_ = 0;
-      post_search_index_ = (post_search_index_ + 1) % post_search_table_.size();
+    post_yaw_ += step;
+    if (std::fabs(post_yaw_) > std::fabs(end_yaw) + 0.1f) {
+      if (post_stage_ == 0) {
+        post_stage_ = 1;
+        post_yaw_ = kPostSearchTable[2][1];
+      } else {
+        search_post_end_ = true;
+        post_stage_ = 0;
+        post_yaw_ = kPostSearchTable[0][1];
+        head_state_ = HEAD_STATE_LOOKAT;
+      }
     }
   } else {
     // LOOKAT/TRACK_BALL 基础迁移版本先只保留目标角输出。

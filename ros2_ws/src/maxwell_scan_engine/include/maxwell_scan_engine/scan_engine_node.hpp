@@ -54,11 +54,6 @@ private:
   std::vector<std::array<float, 2>> ball_search_table_;
   std::mutex param_mtx_;
   std::size_t ball_search_index_{0};
-  std::size_t ball_search_tick_counter_{0};
-  std::size_t post_search_tick_counter_{0};
-  std::vector<std::array<float, 2>> post_search_table_;
-  std::size_t post_search_index_{0};
-  Head_State last_head_state_{HEAD_STATE_LOOKAT};
   float post_yaw_{90.0f};
   int post_stage_{0};
   std::string yaw_joint_name_{"jhead1"};

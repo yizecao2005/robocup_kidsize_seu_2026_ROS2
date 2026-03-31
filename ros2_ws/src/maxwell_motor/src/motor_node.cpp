@@ -42,7 +42,7 @@ MotorNode::MotorNode(const rclcpp::NodeOptions &options)
     std::string robot_file = this->declare_parameter<std::string>(
         "robot_file", pkg_share + "/data/model/robot.conf");
     std::string action_file = this->declare_parameter<std::string>(
-        "action_file", pkg_share + "/data/action/acts2.conf");
+        "action_file", pkg_share + "/data/action/acts1.conf");
     std::string offset_file = this->declare_parameter<std::string>(
         "offset_file", pkg_share + "/data/action/offset1.conf");
 
@@ -52,7 +52,7 @@ MotorNode::MotorNode(const rclcpp::NodeOptions &options)
     RCLCPP_INFO(this->get_logger(), "Robot model initialized, %zu joints loaded",
                 robot::ROBOT->get_joint_map().size());
 
-    ping_id_ = static_cast<uint8_t>(robot::ROBOT->get_joint("jhead1")->jid_);
+    ping_id_ = static_cast<uint8_t>(robot::ROBOT->get_joint("jrhip3")->jid_);
 
     for (size_t i = 0; i < joint_names_.size(); ++i) {
         const auto &name = joint_names_[i];
@@ -318,14 +318,14 @@ void MotorNode::controlLoop()
         if (mock_mode_) {
             updateMockPositions();
         } else {
-            if (readPositions()) {
-                is_connected_ = true;
-            } else {
-                if (is_connected_) {
-                    //RCLCPP_WARN(this->get_logger(), "Failed to read positions");
-                    is_connected_ = false;
-                }
-            }
+            // if (readPositions()) {
+            //     is_connected_ = true;
+            // } else {
+            //     if (is_connected_) {
+            //         RCLCPP_WARN(this->get_logger(), "Failed to read positions");
+            //         is_connected_ = false;
+            //     }
+            // }
 
             if (!writePositions()) {
                 RCLCPP_WARN(this->get_logger(), "Failed to write positions");
@@ -423,7 +423,8 @@ void MotorNode::publishJointStates()
 
     for (const auto &name : joint_names_) {
         msg.name.push_back(name);
-        msg.position.push_back(current_positions_[name] * M_PI / 180.0);
+        //msg.position.push_back(current_positions_[name] * M_PI / 180.0);
+        msg.position.push_back(target_positions_[name] * M_PI / 180.0);
         msg.velocity.push_back(current_velocities_[name] * M_PI / 180.0);
         msg.effort.push_back(current_efforts_[name]);
     }

@@ -60,6 +60,16 @@ def generate_launch_description():
         }],
     )
 
+    action_engine_node = Node(
+        package="maxwell_action_engine",
+        executable="action_engine_node",
+        name="action_engine_node",
+        output="screen",
+        parameters=[{
+            "control_rate": 100.0,
+        }],
+    )
+
     return LaunchDescription([
         mock_mode_arg,
         device_name_arg,
@@ -67,4 +77,5 @@ def generate_launch_description():
         scan_engine_node,
         adapter_node,
         motor_node,
+        action_engine_node,
     ])

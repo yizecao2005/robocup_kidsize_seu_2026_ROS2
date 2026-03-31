@@ -133,13 +133,21 @@ void AdapterNode::onActionFinished(const std_msgs::msg::Bool::SharedPtr msg)
 {
     if (msg->data) {
         run_action_ = false;
-        
-        // 清空Action缓存
+
+        // 将动作结束时的身体角度同步到 walk，否则无 walk 节点发指令时 walk_degs_
+        // 仍为初始全零，merge 会立刻把全零发给 motor，表现为“动作做完立刻回零位”。
         {
-            std::lock_guard<std::mutex> lock(action_mutex_);
+            std::lock_guard<std::mutex> action_lock(action_mutex_);
+            std::lock_guard<std::mutex> walk_lock(walk_mutex_);
+            for (const auto & joint_name : body_joints_) {
+                auto it = action_degs_.find(joint_name);
+                if (it != action_degs_.end()) {
+                    walk_degs_[joint_name] = it->second;
+                }
+            }
             action_degs_.clear();
         }
-        
+
         RCLCPP_INFO(this->get_logger(), "Action finished, walk resumed");
     }
 }
